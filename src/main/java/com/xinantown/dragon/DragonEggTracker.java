@@ -1,32 +1,35 @@
 package com.xinantown.dragon;
 
-import org.bukkit.configuration.file.FileConfiguration;
-import org.bukkit.configuration.file.YamlConfiguration;
+import com.xinantown.dragon.persistence.DragonEggStore;
+import com.xinantown.dragon.persistence.EggState;
+import com.xinantown.dragon.persistence.YamlDragonEggStore;
 
 import java.io.File;
-import java.io.IOException;
-import java.util.Map;
 
 /**
  * Tracks the unique dragon egg's location across the server.
  * Holds a single polymorphic EggLocation and handles YAML persistence.
+ * <p>落盘细节由 {@link DragonEggStore} 承担；位置校验与展示等领域逻辑仍在本类。</p>
  */
 public class DragonEggTracker {
 
-    private final DragonEggGuard plugin;
-    private final File dataFile;
+    private final DragonEggStore store;
     private EggLocation current;
 
     public DragonEggTracker(DragonEggGuard plugin) {
-        this.plugin = plugin;
-        this.dataFile = new File(plugin.getDataFolder(), "data.yml");
+        this(new YamlDragonEggStore(new File(plugin.getDataFolder(), "data.yml"), plugin.getLogger()));
+    }
+
+    /** 注入口：直接指定持久化实现（测试注入 InMemory，生产由上面的构造器装配 YAML 实现）。 */
+    public DragonEggTracker(DragonEggStore store) {
+        this.store = store;
     }
 
     // ===== State access =====
 
     public void set(EggLocation location) {
         this.current = location;
-        save();
+        store.save(EggState.of(location));
     }
 
     public EggLocation getCurrent() {
@@ -35,7 +38,7 @@ public class DragonEggTracker {
 
     public void clear() {
         this.current = null;
-        save();
+        store.save(EggState.absent());
     }
 
     public boolean isTracked() {
@@ -80,68 +83,15 @@ public class DragonEggTracker {
 
     // ===== Persistence =====
 
+    /** 从存储读取；无落盘记录时保持当前状态（与抽取前一致）。 */
     public void load() {
-        if (!dataFile.exists()) return;
-        FileConfiguration cfg = YamlConfiguration.loadConfiguration(dataFile);
-
-        // Try new format: top-level keys from EggLocation.serialize()
-        if (cfg.contains("type")) {
-            try {
-                this.current = EggLocation.deserialize(cfg.getValues(false));
-                return;
-            } catch (Exception e) {
-                plugin.getLogger().warning("Failed to load data.yml in new format, trying legacy: " + e.getMessage());
-            }
-        }
-
-        // Fall back to legacy format: nested under "egg."
-        if (cfg.contains("egg.type")) {
-            loadLegacy(cfg);
-        }
+        EggState state = store.load();
+        if (state == null) return;
+        this.current = state.location();
     }
 
-    private void loadLegacy(FileConfiguration cfg) {
-        String typeStr = cfg.getString("egg.type", "NONE");
-        if ("NONE".equalsIgnoreCase(typeStr)) {
-            this.current = null;
-            return;
-        }
-
-        var map = new java.util.HashMap<String, Object>();
-        map.put("type", typeStr.toUpperCase());
-        map.put("world", cfg.getString("egg.world"));
-        map.put("x", cfg.getInt("egg.x"));
-        map.put("y", cfg.getInt("egg.y"));
-        map.put("z", cfg.getInt("egg.z"));
-
-        String puid = cfg.getString("egg.player-uuid");
-        if (puid != null && !puid.isEmpty()) map.put("player-uuid", puid);
-        String euid = cfg.getString("egg.entity-uuid");
-        if (euid != null && !euid.isEmpty()) map.put("entity-uuid", euid);
-        String containerType = cfg.getString("egg.container-type");
-        if (containerType != null) map.put("container-type", containerType);
-
-        this.current = EggLocation.deserialize(map);
-    }
-
+    /** 写回存储（停服/状态变更时调用）。 */
     public void save() {
-        if (current == null) {
-            // Clear persisted state — delete data.yml so stale egg data isn't retained
-            if (dataFile.exists()) dataFile.delete();
-            return;
-        }
-        Map<String, Object> map = current.serialize();
-        FileConfiguration cfg = new YamlConfiguration();
-        for (var entry : map.entrySet()) {
-            cfg.set(entry.getKey(), entry.getValue());
-        }
-        try {
-            if (!plugin.getDataFolder().exists()) {
-                plugin.getDataFolder().mkdirs();
-            }
-            cfg.save(dataFile);
-        } catch (IOException e) {
-            plugin.getLogger().warning("Failed to save data.yml: " + e.getMessage());
-        }
+        store.save(current == null ? EggState.absent() : EggState.of(current));
     }
 }
