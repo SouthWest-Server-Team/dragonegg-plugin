@@ -20,8 +20,12 @@ public class DragonEggTracker {
         this(new YamlDragonEggStore(new File(plugin.getDataFolder(), "data.yml"), plugin.getLogger()));
     }
 
-    /** 注入口：直接指定持久化实现（测试注入 InMemory，生产由上面的构造器装配 YAML 实现）。 */
-    public DragonEggTracker(DragonEggStore store) {
+    /**
+     * 注入口：直接指定持久化实现。
+     * <p>包内可见 —— 生产装配走上面的插件构造器，测试与本类同包（{@code com.xinantown.dragon}）
+     * 直接构造即可，不必把「替换存储介质」开成生产公共 API。</p>
+     */
+    DragonEggTracker(DragonEggStore store) {
         this.store = store;
     }
 
