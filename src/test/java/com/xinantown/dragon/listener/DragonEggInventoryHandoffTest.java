@@ -8,6 +8,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Container;
+import org.bukkit.block.DoubleChest;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.InventoryAction;
 import org.bukkit.event.inventory.InventoryClickEvent;
@@ -23,9 +24,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.logging.Logger;
@@ -178,6 +181,34 @@ class DragonEggInventoryHandoffTest {
         click(InventoryAction.PLACE_ALL, 27, true);
         tickWith(At.PLAYER);
         unchanged();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void holderWithoutASingleBlockDoesNotReplaceTheLastKnownLocation(boolean doubleChest) {
+        var holder = doubleChest ? mock(DoubleChest.class) : null;
+        var firstWorld = mock(World.class);
+        when(firstWorld.getName()).thenReturn("first-world");
+        bukkit.when(Bukkit::getWorlds).thenReturn(List.of(firstWorld));
+        when(top.getHolder()).thenReturn(holder);
+        at = At.PLAYER;
+        when(tracker.getCurrent()).thenReturn(new PlayerInventoryLocation(id));
+
+        click(InventoryAction.MOVE_TO_OTHER_INVENTORY, 27, false);
+        tickWith(At.CONTAINER);
+        unchanged();
+        bukkit.verify(Bukkit::getWorlds, never());
+    }
+
+    @Test void observationOfAnUnplacedDestinationDoesNotReadOrRecordItsCoordinates() {
+        when(chest.isPlaced()).thenReturn(false);
+        at = At.PLAYER;
+        when(tracker.getCurrent()).thenReturn(new PlayerInventoryLocation(id));
+
+        click(InventoryAction.MOVE_TO_OTHER_INVENTORY, 27, false);
+        tickWith(At.CONTAINER);
+        unchanged();
+        verify(chest, never()).getWorld();
     }
 
     @Test void existingPlayerToContainerObservationStillWorks() {

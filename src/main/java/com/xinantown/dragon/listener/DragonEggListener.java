@@ -245,7 +245,7 @@ public class DragonEggListener implements Listener {
                     InventoryHolder holder = inv.getHolder();
                     if (holder instanceof Player player) {
                         tracker.set(new PlayerInventoryLocation(player.getUniqueId()));
-                    } else if (holder instanceof org.bukkit.block.BlockState blockState) {
+                    } else if (holder instanceof org.bukkit.block.BlockState blockState && blockState.isPlaced()) {
                         tracker.set(new ContainerLocation(
                                 blockState.getWorld().getName(),
                                 blockState.getX(), blockState.getY(), blockState.getZ(),
@@ -264,12 +264,8 @@ public class DragonEggListener implements Listener {
                                 cart.getLocation().getBlockY(),
                                 cart.getLocation().getBlockZ(),
                                 "漏斗矿车"));
-                    } else {
-                        tracker.set(new ContainerLocation(
-                                org.bukkit.Bukkit.getWorlds().get(0).getName(),
-                                0, 0, 0,
-                                holder != null ? holder.getClass().getSimpleName() : "未知容器"));
                     }
+                    // A virtual or unplaced holder has no confirmed block position.
                     return;
                 }
             }
