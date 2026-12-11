@@ -1,10 +1,12 @@
 package com.xinantown.dragon.listener;
 
 import com.xinantown.dragon.*;
+import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.Container;
 import org.bukkit.entity.*;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -23,7 +25,9 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.inventory.InventoryView;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.plugin.java.JavaPlugin;
 
 import java.util.logging.Logger;
 
@@ -186,21 +190,44 @@ public class DragonEggListener implements Listener {
 
         if (!currentIsEgg && !cursorIsEgg && !hotbarIsEgg) return;
 
-        org.bukkit.Bukkit.getScheduler().runTask(
-                org.bukkit.plugin.java.JavaPlugin.getPlugin(DragonEggGuard.class),
-                () -> updateTrackerFromInventory(event.getInventory(), event.getView().getTopInventory()));
+        InventoryView view = event.getView();
+        int slot = event.getRawSlot();
+        boolean directFromTop = currentIsEgg && slot >= 0 && slot < view.getTopInventory().getSize()
+                && (event.getAction() == InventoryAction.MOVE_TO_OTHER_INVENTORY
+                    || event.getAction() == InventoryAction.HOTBAR_SWAP);
+        trackAfterViewChange(view, directFromTop);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onInventoryDrag(InventoryDragEvent event) {
         for (ItemStack item : event.getNewItems().values()) {
             if (item.getType() == Material.DRAGON_EGG) {
-                org.bukkit.Bukkit.getScheduler().runTask(
-                        org.bukkit.plugin.java.JavaPlugin.getPlugin(DragonEggGuard.class),
-                        () -> updateTrackerFromInventory(event.getInventory(), event.getView().getTopInventory()));
+                trackAfterViewChange(event.getView(), false);
                 return;
             }
         }
+    }
+
+    private void trackAfterViewChange(InventoryView view, boolean directFromTop) {
+        Inventory top = view.getTopInventory();
+        if (tracker.getCurrent() instanceof ContainerLocation source && top.getHolder() instanceof Container container) {
+            if (!container.isPlaced() || source.worldName() == null) return;
+            var block = new BlockLocation(container.getWorld().getName(), container.getX(), container.getY(), container.getZ());
+            if (source.matches(block)) {
+                // A cursor or drag does not identify its source. Only follow a direct withdrawal
+                // when this recorded container held the egg and the player actually has it next tick.
+                if (!directFromTop || !(view.getPlayer() instanceof Player player)
+                        || !top.contains(Material.DRAGON_EGG) || player.getInventory().contains(Material.DRAGON_EGG)) return;
+                Bukkit.getScheduler().runTask(JavaPlugin.getPlugin(DragonEggGuard.class), () -> {
+                    if (tracker.getCurrent() == source && player.isOnline()
+                            && !top.contains(Material.DRAGON_EGG) && player.getInventory().contains(Material.DRAGON_EGG)) {
+                        tracker.set(new PlayerInventoryLocation(player.getUniqueId()));
+                    }
+                });
+                return;
+            }
+        }
+        Bukkit.getScheduler().runTask(JavaPlugin.getPlugin(DragonEggGuard.class), () -> updateTrackerFromInventory(top));
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
