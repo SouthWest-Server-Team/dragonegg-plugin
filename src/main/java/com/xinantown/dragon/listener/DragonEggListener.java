@@ -7,6 +7,7 @@ import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.Container;
+import org.bukkit.block.data.type.Chest;
 import org.bukkit.entity.*;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -218,15 +219,23 @@ public class DragonEggListener implements Listener {
         Bukkit.getScheduler().runTask(JavaPlugin.getPlugin(DragonEggGuard.class), () -> {
             if (tracker.getCurrent() != source || !player.isOnline()
                     || player.getInventory().getItemInOffHand().getType() == Material.DRAGON_EGG
-                    || player.getInventory().contains(Material.DRAGON_EGG)
-                    || Bukkit.getWorld(world.getName()) != world || !world.isChunkLoaded(x >> 4, z >> 4)
-                    || !(world.getBlockAt(x, y, z).getState() instanceof Container live)
-                    || !top.equals(live.getInventory())) return;
+                    || player.getInventory().contains(Material.DRAGON_EGG)) return;
+            Container live = liveContainer(top, world, x, y, z);
+            if (live == null) return;
             ItemStack received = top.getItem(slot);
             if (received != null && received.getType() == Material.DRAGON_EGG) {
                 tracker.set(new ContainerLocation(world.getName(), x, y, z, live.getType().name()));
             }
         });
+    }
+
+    // A retained view can outlive its inventory. A paired chest may even expose just
+    // one half while its neighbour is unloaded; that is not the original single view.
+    private static Container liveContainer(Inventory top, World world, int x, int y, int z) {
+        if (Bukkit.getWorld(world.getName()) != world || !world.isChunkLoaded(x >> 4, z >> 4)
+                || !(world.getBlockAt(x, y, z).getState() instanceof Container live)
+                || (live.getBlockData() instanceof Chest chest && chest.getType() != Chest.Type.SINGLE)) return null;
+        return top.equals(live.getInventory()) ? live : null;
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -243,7 +252,8 @@ public class DragonEggListener implements Listener {
         Inventory top = view.getTopInventory();
         if (tracker.getCurrent() instanceof ContainerLocation source && top.getHolder() instanceof Container container) {
             if (!container.isPlaced() || source.worldName() == null) return;
-            var block = new BlockLocation(container.getWorld().getName(), container.getX(), container.getY(), container.getZ());
+            World world = container.getWorld();
+            var block = new BlockLocation(world.getName(), container.getX(), container.getY(), container.getZ());
             if (source.matches(block)) {
                 // A cursor or drag does not identify its source. Only follow a direct withdrawal
                 // when this recorded container held the egg and the player actually has it next tick.
@@ -251,6 +261,7 @@ public class DragonEggListener implements Listener {
                         || !top.contains(Material.DRAGON_EGG) || player.getInventory().contains(Material.DRAGON_EGG)) return;
                 Bukkit.getScheduler().runTask(JavaPlugin.getPlugin(DragonEggGuard.class), () -> {
                     if (tracker.getCurrent() == source && player.isOnline()
+                            && liveContainer(top, world, source.x(), source.y(), source.z()) != null
                             && !top.contains(Material.DRAGON_EGG) && player.getInventory().contains(Material.DRAGON_EGG)) {
                         tracker.set(new PlayerInventoryLocation(player.getUniqueId()));
                     }

@@ -10,6 +10,7 @@ import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.Container;
 import org.bukkit.block.DoubleChest;
+import org.bukkit.block.data.type.Chest;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryAction;
@@ -66,6 +67,12 @@ class DragonEggInventoryHandoffTest {
         var world = mock(World.class);
         when(chest.getWorld()).thenReturn(world);
         when(world.getName()).thenReturn("test");
+        bukkit.when(() -> Bukkit.getWorld("test")).thenReturn(world);
+        when(world.isChunkLoaded(0, 0)).thenReturn(true);
+        var block = mock(Block.class);
+        when(world.getBlockAt(0, 0, 0)).thenReturn(block);
+        when(block.getState()).thenReturn(chest);
+        when(chest.getInventory()).thenReturn(top);
         when(chest.getType()).thenReturn(Material.CHEST);
         when(view.getTopInventory()).thenReturn(top);
         when(view.getBottomInventory()).thenReturn(bag);
@@ -140,6 +147,47 @@ class DragonEggInventoryHandoffTest {
     @Test void noObservableDestinationDoesNotRetireTheSource() {
         click(InventoryAction.MOVE_TO_OTHER_INVENTORY, 0, false);
         tickWith(At.UNOBSERVED);
+        unchanged();
+    }
+
+    @Test void withdrawalDoesNotReadAnUnloadedSource() {
+        click(InventoryAction.MOVE_TO_OTHER_INVENTORY, 0, false);
+        var world = chest.getWorld();
+        when(world.isChunkLoaded(0, 0)).thenReturn(false);
+        tickWith(At.PLAYER);
+        verify(world, never()).getBlockAt(anyInt(), anyInt(), anyInt());
+        unchanged();
+    }
+
+    @Test void withdrawalDoesNotTrustAWorldWithTheSameName() {
+        click(InventoryAction.MOVE_TO_OTHER_INVENTORY, 0, false);
+        var replacement = mock(World.class);
+        when(replacement.getName()).thenReturn("test");
+        bukkit.when(() -> Bukkit.getWorld("test")).thenReturn(replacement);
+        tickWith(At.PLAYER);
+        unchanged();
+    }
+
+    @Test void hotbarSwapDoesNotTrustAReplacementInventoryAtTheSamePosition() {
+        click(InventoryAction.HOTBAR_SWAP, 0, false);
+        when(chest.getInventory()).thenReturn(mock(Inventory.class));
+        tickWith(At.PLAYER);
+        unchanged();
+    }
+
+    @Test void withdrawalDoesNotTreatOneHalfOfADoubleChestAsTheOldSingleChest() {
+        click(InventoryAction.MOVE_TO_OTHER_INVENTORY, 0, false);
+        var paired = mock(Chest.class);
+        when(paired.getType()).thenReturn(Chest.Type.LEFT);
+        when(chest.getBlockData()).thenReturn(paired);
+        tickWith(At.PLAYER);
+        unchanged();
+    }
+
+    @Test void withdrawalDoesNotInferTheDestinationAfterDisconnect() {
+        click(InventoryAction.HOTBAR_SWAP, 0, false);
+        when(player.isOnline()).thenReturn(false);
+        tickWith(At.PLAYER);
         unchanged();
     }
 
@@ -228,13 +276,6 @@ class DragonEggInventoryHandoffTest {
         when(air.getType()).thenReturn(Material.AIR);
         when(bag.getItemInOffHand()).thenAnswer(call -> at == At.OFFHAND ? egg : air);
         when(top.getItem(2)).thenAnswer(call -> at == At.CONTAINER ? egg : null);
-        var world = chest.getWorld();
-        bukkit.when(() -> Bukkit.getWorld("test")).thenReturn(world);
-        when(world.isChunkLoaded(0, 0)).thenReturn(true);
-        var block = mock(Block.class);
-        when(world.getBlockAt(0, 0, 0)).thenReturn(block);
-        when(block.getState()).thenReturn(chest);
-        when(chest.getInventory()).thenReturn(top);
         // Leaf uses the constructor without a numeric hotbar button for this action.
         listener.onInventoryClick(new InventoryClickEvent(view, InventoryType.SlotType.CONTAINER,
                 2, ClickType.SWAP_OFFHAND, InventoryAction.HOTBAR_SWAP));
