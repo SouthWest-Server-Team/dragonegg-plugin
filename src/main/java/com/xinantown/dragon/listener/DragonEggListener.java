@@ -175,6 +175,13 @@ public class DragonEggListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onInventoryClick(InventoryClickEvent event) {
+        // F swaps have no numeric hotbar button and can target an empty slot.
+        if (event.getClick() == ClickType.SWAP_OFFHAND && event.getAction() == InventoryAction.HOTBAR_SWAP
+                && event.getWhoClicked() instanceof Player player
+                && player.getInventory().getItemInOffHand().getType() == Material.DRAGON_EGG) {
+            trackOffhandDeposit(event, player);
+            return;
+        }
         if (event.getCurrentItem() == null && event.getCursor() == null) return;
 
         boolean currentIsEgg = event.getCurrentItem() != null
@@ -196,6 +203,30 @@ public class DragonEggListener implements Listener {
                 && (event.getAction() == InventoryAction.MOVE_TO_OTHER_INVENTORY
                     || event.getAction() == InventoryAction.HOTBAR_SWAP);
         trackAfterViewChange(view, directFromTop);
+    }
+
+    private void trackOffhandDeposit(InventoryClickEvent event, Player player) {
+        Inventory top = event.getView().getTopInventory();
+        int slot = event.getRawSlot();
+        if (slot < 0 || slot >= top.getSize() || !(tracker.getCurrent() instanceof PlayerInventoryLocation source)
+                || !player.getUniqueId().equals(source.playerUUID()) || player.getInventory().contains(Material.DRAGON_EGG)
+                || !(top.getHolder() instanceof Container target) || !target.isPlaced()
+                || top.contains(Material.DRAGON_EGG)) return;
+
+        var world = target.getWorld();
+        int x = target.getX(), y = target.getY(), z = target.getZ();
+        Bukkit.getScheduler().runTask(JavaPlugin.getPlugin(DragonEggGuard.class), () -> {
+            if (tracker.getCurrent() != source || !player.isOnline()
+                    || player.getInventory().getItemInOffHand().getType() == Material.DRAGON_EGG
+                    || player.getInventory().contains(Material.DRAGON_EGG)
+                    || Bukkit.getWorld(world.getName()) != world || !world.isChunkLoaded(x >> 4, z >> 4)
+                    || !(world.getBlockAt(x, y, z).getState() instanceof Container live)
+                    || !top.equals(live.getInventory())) return;
+            ItemStack received = top.getItem(slot);
+            if (received != null && received.getType() == Material.DRAGON_EGG) {
+                tracker.set(new ContainerLocation(world.getName(), x, y, z, live.getType().name()));
+            }
+        });
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)

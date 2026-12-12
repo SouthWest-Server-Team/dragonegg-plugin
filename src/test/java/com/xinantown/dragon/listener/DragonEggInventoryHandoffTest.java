@@ -7,12 +7,15 @@ import com.xinantown.dragon.PlayerInventoryLocation;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.World;
+import org.bukkit.block.Block;
 import org.bukkit.block.Container;
 import org.bukkit.block.DoubleChest;
 import org.bukkit.entity.Player;
+import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryAction;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryView;
 import org.bukkit.inventory.ItemStack;
@@ -49,7 +52,7 @@ class DragonEggInventoryHandoffTest {
     private final BukkitScheduler scheduler = mock(BukkitScheduler.class);
     private final DragonEggGuard plugin = mock(DragonEggGuard.class);
     // Exactly one inert token; this is a snapshot of which holder the fixture can observe.
-    private enum At { CONTAINER, PLAYER, CURSOR, UNOBSERVED }
+    private enum At { CONTAINER, PLAYER, OFFHAND, CURSOR, UNOBSERVED }
     private At at = At.CONTAINER;
     private MockedStatic<Bukkit> bukkit;
     private MockedStatic<JavaPlugin> plugins;
@@ -217,5 +220,87 @@ class DragonEggInventoryHandoffTest {
         click(InventoryAction.MOVE_TO_OTHER_INVENTORY, 27, false);
         tickWith(At.CONTAINER);
         verify(tracker).set(source);
+    }
+
+    private void swapFromOffhand() {
+        at = At.OFFHAND;
+        var air = mock(ItemStack.class);
+        when(air.getType()).thenReturn(Material.AIR);
+        when(bag.getItemInOffHand()).thenAnswer(call -> at == At.OFFHAND ? egg : air);
+        when(top.getItem(2)).thenAnswer(call -> at == At.CONTAINER ? egg : null);
+        var world = chest.getWorld();
+        bukkit.when(() -> Bukkit.getWorld("test")).thenReturn(world);
+        when(world.isChunkLoaded(0, 0)).thenReturn(true);
+        var block = mock(Block.class);
+        when(world.getBlockAt(0, 0, 0)).thenReturn(block);
+        when(block.getState()).thenReturn(chest);
+        when(chest.getInventory()).thenReturn(top);
+        // Leaf uses the constructor without a numeric hotbar button for this action.
+        listener.onInventoryClick(new InventoryClickEvent(view, InventoryType.SlotType.CONTAINER,
+                2, ClickType.SWAP_OFFHAND, InventoryAction.HOTBAR_SWAP));
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {true, false})
+    void confirmsOffhandDepositInTheSameLoadedSlot(boolean airCursor) {
+        if (airCursor) {
+            var air = mock(ItemStack.class);
+            when(air.getType()).thenReturn(Material.AIR);
+            when(view.getCursor()).thenReturn(air);
+        }
+        when(tracker.getCurrent()).thenReturn(new PlayerInventoryLocation(id));
+        swapFromOffhand();
+        tickWith(At.CONTAINER);
+        verify(tracker).set(source);
+        verify(tracker, never()).clear();
+    }
+
+    @Test void offhandDepositMustComeFromTheRecordedPlayer() {
+        when(tracker.getCurrent()).thenReturn(new PlayerInventoryLocation(new UUID(0, 94)));
+        swapFromOffhand();
+        tickWith(At.CONTAINER);
+        unchanged();
+    }
+
+    @Test void offhandDepositDoesNotSupersedeAFreshRecordForTheSamePlayer() {
+        when(tracker.getCurrent()).thenReturn(new PlayerInventoryLocation(id));
+        swapFromOffhand();
+        when(tracker.getCurrent()).thenReturn(new PlayerInventoryLocation(id));
+        tickWith(At.CONTAINER);
+        unchanged();
+    }
+
+    @Test void offhandDepositDoesNotProbeAnUnloadedChunk() {
+        when(tracker.getCurrent()).thenReturn(new PlayerInventoryLocation(id));
+        swapFromOffhand();
+        var world = chest.getWorld();
+        when(world.isChunkLoaded(0, 0)).thenReturn(false);
+        tickWith(At.CONTAINER);
+        verify(world, never()).getBlockAt(anyInt(), anyInt(), anyInt());
+        unchanged();
+    }
+
+    @Test void offhandDepositDoesNotTrustAReplacedContainer() {
+        when(tracker.getCurrent()).thenReturn(new PlayerInventoryLocation(id));
+        swapFromOffhand();
+        var replacement = mock(Inventory.class);
+        when(chest.getInventory()).thenReturn(replacement);
+        tickWith(At.CONTAINER);
+        unchanged();
+    }
+
+    @Test void offhandDepositDoesNotInferTheDestinationFromAnotherSlot() {
+        when(tracker.getCurrent()).thenReturn(new PlayerInventoryLocation(id));
+        swapFromOffhand();
+        when(top.getItem(2)).thenReturn(null);
+        tickWith(At.CONTAINER);
+        unchanged();
+    }
+
+    @Test void offhandDepositDoesNotInferTheDestinationAfterDisconnect() {
+        when(tracker.getCurrent()).thenReturn(new PlayerInventoryLocation(id));
+        swapFromOffhand();
+        when(player.isOnline()).thenReturn(false);
+        tickWith(At.CONTAINER);
+        unchanged();
     }
 }
