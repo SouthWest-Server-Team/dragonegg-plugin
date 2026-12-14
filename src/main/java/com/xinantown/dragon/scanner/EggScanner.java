@@ -69,22 +69,90 @@ public class EggScanner implements Runnable {
      * to full scan if the egg has moved.
      */
     public void scanNow(CommandSender reporter) {
-        if (tracker.isTracked() && verifyKnownEgg()) {
-            if (reporter != null) {
-                reporter.sendMessage("§a扫描完成：龙蛋仍在追踪位置，无需全量扫描");
+        EggLocation current = tracker.getCurrent();
+        if (current != null) {
+            switch (verifyKnownEgg(current)) {
+                case PRESENT -> {
+                    if (reporter != null) reporter.sendMessage("§a扫描完成：龙蛋仍在追踪位置，无需全量扫描");
+                    return;
+                }
+                case UNOBSERVABLE -> {
+                    if (reporter != null) reporter.sendMessage("§e暂无法核实龙蛋位置，保留原记录，下次扫描再查");
+                    return;
+                }
+                case ABSENT -> { /* Search for its new location. */ }
             }
-            return;
         }
         performFullScan(reporter);
     }
 
-    private boolean verifyKnownEgg() {
-        try {
-            EggLocation current = tracker.getCurrent();
-            return current != null && current.verify();
-        } catch (Exception e) {
-            return false;
+    private enum Observation {
+        PRESENT, ABSENT, UNOBSERVABLE;
+
+        static Observation observed(boolean present) {
+            return present ? PRESENT : ABSENT;
         }
+    }
+
+    private Observation verifyKnownEgg(EggLocation current) {
+        try {
+            return switch (current) {
+                case PlayerInventoryLocation loc -> {
+                    Player owner = Bukkit.getPlayer(loc.playerUUID());
+                    if (owner == null || !owner.isOnline()) yield Observation.UNOBSERVABLE;
+                    var inventory = owner.getInventory();
+                    // contains() covers storage, not the off hand. A cursor is only in transit.
+                    if (inventory.contains(Material.DRAGON_EGG) || isEgg(inventory.getItemInOffHand())) {
+                        yield Observation.PRESENT;
+                    }
+                    yield isEgg(owner.getItemOnCursor()) ? Observation.UNOBSERVABLE : Observation.ABSENT;
+                }
+                case BlockLocation loc -> inLoadedChunk(loc.worldName(), loc.x(), loc.z(), current);
+                case ContainerLocation loc -> inLoadedChunk(loc.worldName(), loc.x(), loc.z(), current);
+                // Entity coordinates are last known coordinates. A missing UUID lookup
+                // does not prove the entity is gone, even when that old chunk is loaded.
+                case ItemEntityLocation loc -> {
+                    if (loc.entityUUID() == null) yield probeLegacyArea(loc.worldName(), loc.x(), loc.z(), loc);
+                    Entity entity = Bukkit.getEntity(loc.entityUUID());
+                    yield entity == null || !entity.isValid() ? Observation.UNOBSERVABLE
+                            : Observation.observed(entity instanceof Item item
+                                && item.getItemStack().getType() == Material.DRAGON_EGG);
+                }
+                case ItemFrameLocation loc -> {
+                    if (loc.entityUUID() == null) yield probeLegacyArea(loc.worldName(), loc.x(), loc.z(), loc);
+                    Entity entity = Bukkit.getEntity(loc.entityUUID());
+                    yield entity == null || !entity.isValid() ? Observation.UNOBSERVABLE
+                            : Observation.observed(entity instanceof ItemFrame frame
+                                && frame.getItem().getType() == Material.DRAGON_EGG);
+                }
+            };
+        } catch (RuntimeException e) {
+            logger.warning("Dragon egg location could not be verified; keeping its record: " + e);
+            return Observation.UNOBSERVABLE;
+        }
+    }
+
+    private static boolean isEgg(ItemStack item) {
+        return item != null && item.getType() == Material.DRAGON_EGG;
+    }
+
+    private static Observation inLoadedChunk(String worldName, int x, int z, EggLocation location) {
+        World world = Bukkit.getWorld(worldName);
+        if (world == null || !world.isChunkLoaded(x >> 4, z >> 4)) return Observation.UNOBSERVABLE;
+        return Observation.observed(location.verify());
+    }
+
+    // Records without an entity UUID can still be confirmed by an egg at their
+    // old coordinates. Absence there is not proof of loss; the entity may have moved.
+    private static Observation probeLegacyArea(String worldName, int x, int z, EggLocation location) {
+        World world = Bukkit.getWorld(worldName);
+        if (world == null) return Observation.UNOBSERVABLE;
+        for (int cx = (x - 2) >> 4; cx <= (x + 2) >> 4; cx++) {
+            for (int cz = (z - 2) >> 4; cz <= (z + 2) >> 4; cz++) {
+                if (!world.isChunkLoaded(cx, cz)) return Observation.UNOBSERVABLE;
+            }
+        }
+        return location.verify() ? Observation.PRESENT : Observation.UNOBSERVABLE;
     }
 
     private void performFullScan(CommandSender reporter) {
@@ -97,11 +165,15 @@ public class EggScanner implements Runnable {
                 scanContainers(chunk, allEggs);
             }
         }
-        scanPlayers(allEggs);
+        boolean inTransit = scanPlayers(allEggs);
 
         int total = allEggs.size();
 
         if (total == 0) {
+            if (inTransit) {
+                if (reporter != null) reporter.sendMessage("§e龙蛋正在移动，保留原记录，下次扫描再查");
+                return;
+            }
             if (tracker.isTracked()) tracker.clear();
             if (reporter != null) reporter.sendMessage("§e扫描完成：未发现龙蛋，追踪器已清空");
             return;
@@ -204,14 +276,19 @@ public class EggScanner implements Runnable {
         }
     }
 
-    private void scanPlayers(List<EggLocation> results) {
+    /** Returns whether an egg was seen in transit, not yet in a stable location. */
+    private boolean scanPlayers(List<EggLocation> results) {
+        boolean inTransit = false;
         for (Player player : Bukkit.getOnlinePlayers()) {
+            if (isEgg(player.getItemOnCursor())) inTransit = true;
+            // Unlike contains(), getContents() includes equipment and the off hand.
             for (ItemStack item : player.getInventory().getContents()) {
-                if (item != null && item.getType() == Material.DRAGON_EGG) {
+                if (isEgg(item)) {
                     results.add(new PlayerInventoryLocation(player.getUniqueId()));
-                    return;
+                    return inTransit;
                 }
             }
         }
+        return inTransit;
     }
 }

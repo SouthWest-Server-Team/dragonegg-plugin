@@ -22,6 +22,13 @@ public sealed interface EggLocation
 
     Map<String, Object> serialize();
 
+    // The serializer writes "" for a historical entity without a UUID.
+    // Accept that or a missing key in legacy data, but not a malformed UUID.
+    private static java.util.UUID entityId(Map<String, Object> map) {
+        String id = (String) map.get("entity-uuid");
+        return id == null || id.isEmpty() ? null : java.util.UUID.fromString(id);
+    }
+
     static EggLocation deserialize(Map<String, Object> map) {
         String type = (String) map.get("type");
         return switch (type) {
@@ -35,7 +42,7 @@ public sealed interface EggLocation
                     (int) map.getOrDefault("x", 0),
                     (int) map.getOrDefault("y", 0),
                     (int) map.getOrDefault("z", 0),
-                    java.util.UUID.fromString((String) map.get("entity-uuid")));
+                    entityId(map));
             case "PLAYER_INVENTORY" -> new PlayerInventoryLocation(
                     java.util.UUID.fromString((String) map.get("player-uuid")));
             case "CONTAINER" -> new ContainerLocation(
@@ -49,7 +56,7 @@ public sealed interface EggLocation
                     (int) map.getOrDefault("x", 0),
                     (int) map.getOrDefault("y", 0),
                     (int) map.getOrDefault("z", 0),
-                    java.util.UUID.fromString((String) map.get("entity-uuid")));
+                    entityId(map));
             default -> throw new IllegalArgumentException("Unknown EggLocation type: " + type);
         };
     }
